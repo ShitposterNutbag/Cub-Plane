@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Create grid-cell test images from master.png without modifying the master.
+"""Generate grid-cell test images from PiperCubmaster.png.
 
-The source image is expected to be a 1064x1064 PNG divided into a 16x16 grid
-with columns A-P and rows 1-16. Only requested grid cells are altered.
+The source image is treated as a 1064x1064 PNG divided into a 16x16 grid
+with rows 1-16 and columns A-P. Only selected cells are changed; every pixel
+outside those cells is preserved exactly in the decoded pixel data. The output
+PNG is written only by the command-line entry point, not when this module is
+imported.
 """
 
 from __future__ import annotations
@@ -13,19 +16,17 @@ import re
 import struct
 import zlib
 from pathlib import Path
+from typing import BinaryIO
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 GRID_SIZE = 16
 EXPECTED_SIZE = 1064
 COL_NAMES = "ABCDEFGHIJKLMNOP"
+DEFAULT_INPUT = "PiperCubmaster.png"
 
-COLORS = {
-    "black": (0, 0, 0),
-    "white": (255, 255, 255),
-    "gray": (128, 128, 128),
-    "brown": (150, 75, 0),
-}
-PATTERNS = tuple(COLORS) + ("checker",)
+BLACK = (0, 0, 0)
+WHITE = (255, 255, 255)
+PATTERNS = ("checker",)
 
 
 class PngError(ValueError):
@@ -155,7 +156,7 @@ def filter_none(rows: bytes, width: int, height: int, bpp: int) -> bytes:
     return bytes(output)
 
 
-def load_png(path: Path) -> tuple[list[tuple[bytes, bytes]], bytearray, int, int, int, int]:
+def load_png(path: Path) -> tuple[list[tuple[bytes, bytes]], bytearray, int, int, int]:
     chunks = read_chunks(path)
     ihdr = next((data for chunk_type, data in chunks if chunk_type == b"IHDR"), None)
     if ihdr is None:
@@ -167,11 +168,11 @@ def load_png(path: Path) -> tuple[list[tuple[bytes, bytes]], bytearray, int, int
         raise PngError("only non-interlaced 8-bit PNG images are supported")
     channels_by_type = {0: 1, 2: 3, 4: 2, 6: 4}
     if color_type not in channels_by_type:
-        raise PngError("palette PNGs are not supported; use RGB/RGBA/grayscale master.png")
+        raise PngError("palette PNGs are not supported; use RGB/RGBA/grayscale PiperCubmaster.png")
     channels = channels_by_type[color_type]
     compressed = b"".join(data for chunk_type, data in chunks if chunk_type == b"IDAT")
     rows = unfilter(zlib.decompress(compressed), width, height, channels)
-    return chunks, rows, width, height, channels, color_type
+    return chunks, rows, width, height, channels
 
 
 def write_png(path: Path, chunks: list[tuple[bytes, bytes]], rows: bytes, width: int, height: int, channels: int) -> None:
@@ -187,7 +188,7 @@ def write_png(path: Path, chunks: list[tuple[bytes, bytes]], rows: bytes, width:
             write_chunk(handle, chunk_type, chunk_data)
 
 
-def write_chunk(handle, chunk_type: bytes, chunk_data: bytes) -> None:
+def write_chunk(handle: BinaryIO, chunk_type: bytes, chunk_data: bytes) -> None:
     handle.write(struct.pack(">I", len(chunk_data)))
     handle.write(chunk_type)
     handle.write(chunk_data)
@@ -205,7 +206,7 @@ def set_pixel(rows: bytearray, offset: int, channels: int, rgb: tuple[int, int, 
         # Alpha channel, when present, is intentionally preserved.
 
 
-def apply_pattern(rows: bytearray, rows_requested: list[int], cols_requested: list[int], channels: int, pattern: str) -> None:
+def apply_checker(rows: bytearray, rows_requested: list[int], cols_requested: list[int], channels: int) -> None:
     stride = EXPECTED_SIZE * channels
     for row in rows_requested:
         y0, y1 = cell_bounds(row)
@@ -213,36 +214,35 @@ def apply_pattern(rows: bytearray, rows_requested: list[int], cols_requested: li
             x0, x1 = cell_bounds(col)
             for y in range(y0, y1):
                 for x in range(x0, x1):
-                    if pattern == "checker":
-                        rgb = COLORS["black"] if (x + y) % 2 == 0 else COLORS["white"]
-                    else:
-                        rgb = COLORS[pattern]
+                    rgb = BLACK if (x + y) % 2 == 0 else WHITE
                     set_pixel(rows, y * stride + x * channels, channels, rgb)
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Modify selected 16x16 grid cells in a copy of master.png.")
-    parser.add_argument("--input", default="master.png", help="source PNG; default: master.png")
-    parser.add_argument("--rows", required=True, help="rows to modify, e.g. 6-9 or 1,3,5")
-    parser.add_argument("--cols", required=True, help="columns to modify, e.g. A-P or A,C,F")
+    parser = argparse.ArgumentParser(description="Modify selected 16x16 grid cells in a copy of PiperCubmaster.png.")
+    parser.add_argument("--input", default=DEFAULT_INPUT, help=f"source PNG; default: {DEFAULT_INPUT}")
+    parser.add_argument("--rows", required=True, help="rows to modify, e.g. 6 or 1-16")
+    parser.add_argument("--cols", required=True, help="columns to modify, e.g. K-P,A-N")
     parser.add_argument("--pattern", required=True, choices=PATTERNS, help="fill pattern")
-    parser.add_argument("--output", required=True, help="output path, normally under tests/")
+    parser.add_argument("--output", required=True, help="output PNG path")
     return parser
+
+
+def generate(input_path: Path, output_path: Path, row_spec: str, col_spec: str, pattern: str) -> None:
+    rows_requested = parse_range_list(row_spec, labels=None, minimum=1, maximum=GRID_SIZE)
+    cols_requested = parse_range_list(col_spec, labels=COL_NAMES, minimum=1, maximum=GRID_SIZE)
+    if pattern != "checker":
+        raise argparse.ArgumentTypeError(f"unsupported pattern: {pattern}")
+    chunks, pixels, width, height, channels = load_png(input_path)
+    apply_checker(pixels, rows_requested, cols_requested, channels)
+    write_png(output_path, chunks, pixels, width, height, channels)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    source = Path(args.input)
-    output = Path(args.output)
     try:
-        rows_requested = parse_range_list(args.rows, labels=None, minimum=1, maximum=GRID_SIZE)
-        cols_requested = parse_range_list(args.cols, labels=COL_NAMES, minimum=1, maximum=GRID_SIZE)
-        if output.parts[:1] != ("tests",):
-            raise argparse.ArgumentTypeError("--output must be inside tests/")
-        chunks, pixels, width, height, channels, _color_type = load_png(source)
-        apply_pattern(pixels, rows_requested, cols_requested, channels, args.pattern)
-        write_png(output, chunks, pixels, width, height, channels)
+        generate(Path(args.input), Path(args.output), args.rows, args.cols, args.pattern)
     except (OSError, PngError, argparse.ArgumentTypeError, zlib.error) as exc:
         parser.exit(1, f"error: {exc}\n")
     return 0
