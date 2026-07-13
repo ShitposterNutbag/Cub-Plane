@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create grid-cell test images from master.png without modifying the master.
+"""Create grid-cell test images from PiperCubMaster.png without modifying the master.
 
 The source image is expected to be a 1064x1064 PNG divided into a 16x16 grid
 with columns A-P and rows 1-16. Only requested grid cells are altered.
@@ -167,7 +167,7 @@ def load_png(path: Path) -> tuple[list[tuple[bytes, bytes]], bytearray, int, int
         raise PngError("only non-interlaced 8-bit PNG images are supported")
     channels_by_type = {0: 1, 2: 3, 4: 2, 6: 4}
     if color_type not in channels_by_type:
-        raise PngError("palette PNGs are not supported; use RGB/RGBA/grayscale master.png")
+        raise PngError("palette PNGs are not supported; use RGB/RGBA/grayscale PiperCubMaster.png")
     channels = channels_by_type[color_type]
     compressed = b"".join(data for chunk_type, data in chunks if chunk_type == b"IDAT")
     rows = unfilter(zlib.decompress(compressed), width, height, channels)
@@ -214,15 +214,15 @@ def apply_pattern(rows: bytearray, rows_requested: list[int], cols_requested: li
             for y in range(y0, y1):
                 for x in range(x0, x1):
                     if pattern == "checker":
-                        rgb = COLORS["black"] if (x + y) % 2 == 0 else COLORS["white"]
+                        rgb = COLORS["black"] if (row + col) % 2 == 1 else COLORS["white"]
                     else:
                         rgb = COLORS[pattern]
                     set_pixel(rows, y * stride + x * channels, channels, rgb)
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Modify selected 16x16 grid cells in a copy of master.png.")
-    parser.add_argument("--input", default="master.png", help="source PNG; default: master.png")
+    parser = argparse.ArgumentParser(description="Modify selected 16x16 grid cells in a copy of PiperCubMaster.png.")
+    parser.add_argument("--input", default="PiperCubMaster.png", help="source PNG; default: PiperCubMaster.png")
     parser.add_argument("--rows", required=True, help="rows to modify, e.g. 6-9 or 1,3,5")
     parser.add_argument("--cols", required=True, help="columns to modify, e.g. A-P or A,C,F")
     parser.add_argument("--pattern", required=True, choices=PATTERNS, help="fill pattern")
